@@ -1303,7 +1303,7 @@ def main():
     ap.add_argument("--proxy", help="host:port:user:pass")
     ap.add_argument("--proxy-file", help="файл со списком прокси, по одному на строку")
     ap.add_argument("--attempts", type=int, default=50, help="попыток на карту")
-    ap.add_argument("--amount", type=float, default=0.10, help="сумма доната, USD")
+    ap.add_argument("--amount", type=float, default=1.00, help="сумма доната, USD")
     ap.add_argument("--delay", type=float, default=6.0, help="пауза между попытками, сек")
     ap.add_argument("--stop-on-success", action="store_true", help="остановиться после первого успеха")
     ap.add_argument("--check", action="store_true", help="только проверить карты, без повторов")
