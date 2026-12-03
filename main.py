@@ -7,12 +7,13 @@ maranatha.org — автоматический донат $0.10 своей ви�
 Файл карт: одна карта на строку, разделитель "|":
     5374652000853759|12|2030|151
 
+Требуется рядом файл stealth.js.
+
 Запуск:
     python main.py --card card.txt --proxy native.cometvpn.com:12323:USER:PASS
     python main.py --card card.txt --proxy-file proxies.txt --attempts 5
-    python main.py --card card.txt --line 0 --headed     # нужен X или xvfb-run
-    python main.py --card card.txt --check               # только проверить парсинг
-    python main.py --card card.txt --geo de --profile-dir prof   # гео/база профилей
+    python main.py --card card.txt --line 0 --headed
+    python main.py --card card.txt --check
 """
 
 import argparse
@@ -29,6 +30,8 @@ from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
 GIVE_URL = "https://maranatha.org/give/"
 DONATE_ENDPOINT = "https://maranatha.org/wp-json/maranatha/v1/donation"
+
+STEALTH_FILE = Path(__file__).with_name("stealth.js")
 
 US_STATES = [
     "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID",
@@ -53,8 +56,6 @@ STATE_NAMES = {
     "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington",
     "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming",
 }
-
-# ------------------------------- антидетект -------------------------------
 
 GEOS = {
     "us": ("en-US", "America/New_York"),
@@ -115,7 +116,6 @@ LAUNCH_ARGS = [
 
 _VER_CACHE = {"v": None}
 
-# --- селекторы Authorize.Net: inline -> hosted -> общие ---
 NUMBER_SELS = [
     "#wc-authorize-net-cim-credit-card-number",
     "input[autocomplete='cc-number']",
@@ -181,10 +181,7 @@ def log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-# ------------------------------- карты -------------------------------
-
 def parse_card_line(line):
-    """5374652000853759|12|2030|151 — разделители | ; , / таб."""
     parts = [p.strip() for p in re.split(r"[|;,/\t]+", line) if p.strip()]
     if len(parts) < 4:
         return None
@@ -233,10 +230,7 @@ def pick_card(cards, index):
     return random.choice(cards)
 
 
-# ------------------------------- прокси -------------------------------
-
 def parse_proxy(raw):
-    """host:port | host:port:user:pass | user:pass@host:port | http://..."""
     raw = raw.strip()
     if not raw or raw.startswith("#"):
         return None
@@ -280,8 +274,6 @@ def load_proxies(args):
     return proxies
 
 
-# ------------------------------- fingerprint -------------------------------
-
 def chromium_version(p):
     if _VER_CACHE["v"]:
         return _VER_CACHE["v"]
@@ -319,7 +311,6 @@ def make_fp(args, version):
 
     sw, sh = random.choice(SCREENS)
     vw, vh = sw, max(sh - random.randint(110, 160), 560)
-
     vendor, renderer = random.choice(WEBGL_POOL)
 
     return {
@@ -374,282 +365,12 @@ def load_or_create_fp(profile_dir, args, version):
     return fp
 
 
-# ------------------------------- stealth JS -------------------------------
-
-STEALTH_TEMPLATE = r"""
-(() => {
-  'use strict';
-  const CFG = __CFG__;
-  const N = navigator, W = window;
-
-  let s = (CFG.seed >>> 0) || 1;
-  const rnd = () => {
-    s ^= s << 13; s >>>= 0;
-    s ^= s >>> 17;
-    s ^= s << 5;  s >>>= 0;
-    return s / 4294967296;
-  };
-
-  const origToString = Function.prototype.toString;
-  const marked = new WeakMap();
-  const mark = (fn, name) => { marked.set(fn, name); return fn; };
-  Function.prototype.toString = mark(function toString() {
-    if (marked.has(this)) return 'function ' + marked.get(this) + '() { [native code] }';
-    return origToString.call(this);
-  }, 'toString');
-
-  const def = (obj, prop, value) => {
-    try {
-      Object.defineProperty(obj, prop, {
-        get: mark(function () { return value; }, 'get ' + prop),
-        configurable: true, enumerable: true
-      });
-    } catch (e) {}
-  };
-  const defGetter = (obj, prop, getter) => {
-    try {
-      Object.defineProperty(obj, prop, {
-        get: mark(getter, 'get ' + prop), configurable: true, enumerable: true
-      });
-    } catch (e) {}
-  };
-  const setProto = (C, obj) => { try { Object.setPrototypeOf(obj, C.prototype); } catch (e) {} };
-
-  // --- webdriver ---
-  def(Navigator.prototype, 'webdriver', false);
-
-  // --- identity ---
-  def(Navigator.prototype, 'platform', CFG.platform);
-  def(Navigator.prototype, 'vendor', 'Google Inc.');
-  def(Navigator.prototype, 'vendorSub', '');
-  def(Navigator.prototype, 'productSub', '20030107');
-  def(Navigator.prototype, 'appName', 'Netscape');
-  def(Navigator.prototype, 'appCodeName', 'Mozilla');
-  def(Navigator.prototype, 'maxTouchPoints', 0);
-  def(Navigator.prototype, 'pdfViewerEnabled', true);
-  def(Navigator.prototype, 'doNotTrack', null);
-  def(Navigator.prototype, 'userAgent', CFG.ua);
-  def(Navigator.prototype, 'appVersion', CFG.appVersion);
-  defGetter(Navigator.prototype, 'languages', () => Object.freeze(CFG.languages.slice()));
-  defGetter(Navigator.prototype, 'language', () => CFG.languages[0]);
-  defGetter(Navigator.prototype, 'hardwareConcurrency', () => CFG.hardwareConcurrency);
-  defGetter(Navigator.prototype, 'deviceMemory', () => CFG.deviceMemory);
-
-  // --- plugins / mimeTypes ---
-  const mkMime = (type, suffixes, desc) => ({
-    type, suffixes, description: desc, enabledPlugin: null
-  });
-  const mkPlugin = (name, filename, desc) => {
-    const mime = mkMime('application/pdf', 'pdf', desc);
-    const p = { name, filename, description: desc, length: 1, 0: mime };
-    mime.enabledPlugin = p;
-    p.item = mark(function item(i) { return p[i] || null; }, 'item');
-    p.namedItem = mark(function namedItem(n) { return n === mime.type ? mime : null; }, 'namedItem');
-    return p;
-  };
-
-  const plugins = CFG.plugins.map(([n, f, d]) => mkPlugin(n, f, d));
-  const pluginArray = { length: plugins.length };
-  plugins.forEach((p, i) => { pluginArray[i] = p; pluginArray[p.name] = p; });
-  pluginArray.item = mark(function item(i) { return pluginArray[i] || null; }, 'item');
-  pluginArray.namedItem = mark(function namedItem(n) { return pluginArray[n] || null; }, 'namedItem');
-  pluginArray.refresh = mark(function refresh() {}, 'refresh');
-  if (W.PluginArray) setProto(W.PluginArray, pluginArray);
-  defGetter(Navigator.prototype, 'plugins', () => pluginArray);
-
-  const mimes = CFG.mimeTypes.map(([t, s, d]) => mkMime(t, s, d));
-  const mimeArray = { length: mimes.length };
-  mimes.forEach((m, i) => { mimeArray[i] = m; mimeArray[m.type] = m; });
-  mimeArray.item = mark(function item(i) { return mimeArray[i] || null; }, 'item');
-  mimeArray.namedItem = mark(function namedItem(n) { return mimeArray[n] || null; }, 'namedItem');
-  if (W.MimeTypeArray) setProto(W.MimeTypeArray, mimeArray);
-  defGetter(Navigator.prototype, 'mimeTypes', () => mimeArray);
-
-  // --- connection ---
-  const conn = {
-    rtt: CFG.connection.rtt,
-    downlink: CFG.connection.downlink,
-    effectiveType: CFG.connection.effectiveType,
-    saveData: false,
-    onchange: null,
-    addEventListener: mark(function addEventListener() {}, 'addEventListener'),
-    removeEventListener: mark(function removeEventListener() {}, 'removeEventListener'),
-    dispatchEvent: mark(function dispatchEvent() { return true; }, 'dispatchEvent')
-  };
-  if (W.NetworkInformation) setProto(W.NetworkInformation, conn);
-  defGetter(Navigator.prototype, 'connection', () => conn);
-
-  // --- battery ---
-  if (Navigator.prototype.getBattery) {
-    Navigator.prototype.getBattery = mark(function getBattery() {
-      return Promise.resolve({
-        charging: true, chargingTime: 0, dischargingTime: Infinity, level: 1,
-        onchargingchange: null, onchargingtimechange: null,
-        ondischargingtimechange: null, onlevelchange: null,
-        addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; }
-      });
-    }, 'getBattery');
-  }
-
-  // --- permissions ---
-  if (N.permissions && N.permissions.query) {
-    const origQuery = N.permissions.query.bind(N.permissions);
-    N.permissions.query = mark(function query(p) {
-      if (p && p.name === 'notifications') {
-        return Promise.resolve({
-          state: 'prompt', onchange: null,
-          addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; }
-        });
-      }
-      return origQuery(p);
-    }, 'query');
-  }
-  if (W.Notification) {
-    try {
-      Object.defineProperty(W.Notification, 'permission', {
-        get: mark(() => 'prompt', 'get permission'), configurable: true
-      });
-    } catch (e) {}
-  }
-
-  // --- userAgentData ---
-  if ('userAgentData' in Navigator.prototype) {
-    const uad = {
-      brands: CFG.brands,
-      mobile: false,
-      platform: 'Windows',
-      getHighEntropyValues: mark(function getHighEntropyValues() {
-        return Promise.resolve({
-          architecture: 'x86', bitness: '64', model: '',
-          platformVersion: '10.0.0', uaFullVersion: CFG.fullVersion,
-          fullVersionList: CFG.brands, wow64: false
-        });
-      }, 'getHighEntropyValues'),
-      toJSON: mark(function toJSON() {
-        return { brands: CFG.brands, mobile: false, platform: 'Windows' };
-      }, 'toJSON')
-    };
-    defGetter(Navigator.prototype, 'userAgentData', () => uad);
-  }
-
-  // --- screen / window metrics ---
-  defGetter(Screen.prototype, 'width', () => CFG.screen.w);
-  defGetter(Screen.prototype, 'height', () => CFG.screen.h);
-  defGetter(Screen.prototype, 'availWidth', () => CFG.screen.aw);
-  defGetter(Screen.prototype, 'availHeight', () => CFG.screen.ah);
-  defGetter(Screen.prototype, 'colorDepth', () => CFG.screen.colorDepth);
-  defGetter(Screen.prototype, 'pixelDepth', () => CFG.screen.colorDepth);
-  defGetter(W, 'outerWidth', () => CFG.outer.w);
-  defGetter(W, 'outerHeight', () => CFG.outer.h);
-
-  // --- chrome object ---
-  if (!W.chrome) W.chrome = {};
-  if (!W.chrome.runtime) W.chrome.runtime = {};
-  W.chrome.runtime.id = 'aivcdefghijklmnop';
-  W.chrome.runtime.connect = mark(function connect() {
-    return {
-      onMessage: { addListener() {} }, onDisconnect: { addListener() {} },
-      postMessage() {}, disconnect() {}
-    };
-  }, 'connect');
-  W.chrome.runtime.sendMessage = mark(function sendMessage() {}, 'sendMessage');
-  W.chrome.app = {
-    isInstalled: false,
-    InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
-    RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
-    getDetails: mark(function getDetails() { return null; }, 'getDetails'),
-    getIsInstalled: mark(function getIsInstalled() { return false; }, 'getIsInstalled')
-  };
-  W.chrome.csi = mark(function csi() {
-    const t = Date.now();
-    return { onloadT: t, startE: t, pageT: 1000, tran: 15 };
-  }, 'csi');
-  W.chrome.loadTimes = mark(function loadTimes() {
-    const t = Date.now() / 1000;
-    return {
-      requestTime: t, startLoadTime: t, commitLoadTime: t,
-      finishDocumentLoadTime: t, finishLoadTime: t, firstPaintTime: t,
-      firstPaintAfterLoadTime: 0, navigationType: 'Other',
-      wasFetchedViaSpdy: true, wasNpnNegotiated: true,
-      npnNegotiatedProtocol: 'h2', wasAlternateProtocolAvailable: false,
-      connectionInfo: 'h2'
-    };
-  }, 'loadTimes');
-
-  // --- WebGL ---
-  const patchGL = (G) => {
-    if (!G) return;
-    const gp = G.prototype.getParameter;
-    G.prototype.getParameter = mark(function getParameter(p) {
-      if (p === 37445) return CFG.webglVendor;
-      if (p === 37446) return CFG.webglRenderer;
-      return gp.call(this, p);
-    }, 'getParameter');
-  };
-  patchGL(W.WebGLRenderingContext);
-  patchGL(W.WebGL2RenderingContext);
-
-  // --- canvas noise (once per canvas, stable within session) ---
-  const noised = new WeakSet();
-  const addNoise = (canvas) => {
-    try {
-      if (noised.has(canvas) || !canvas.width || !canvas.height) return;
-      const c2d = canvas.getContext('2d');
-      if (!c2d) return;
-      noised.add(canvas);
-      const w = Math.min(canvas.width, 32), h = Math.min(canvas.height, 32);
-      const img = c2d.getImageData(0, 0, w, h);
-      const d = img.data;
-      for (let i = 0; i < d.length; i += 4) {
-        d[i]     = Math.min(255, Math.max(0, d[i]     + (Math.floor(rnd() * 3) - 1)));
-        d[i + 1] = Math.min(255, Math.max(0, d[i + 1] + (Math.floor(rnd() * 3) - 1)));
-        d[i + 2] = Math.min(255, Math.max(0, d[i + 2] + (Math.floor(rnd() * 3) - 1)));
-      }
-      c2d.putImageData(img, 0, 0);
-    } catch (e) {}
-  };
-  const origDataURL = HTMLCanvasElement.prototype.toDataURL;
-  HTMLCanvasElement.prototype.toDataURL = mark(function toDataURL() {
-    addNoise(this);
-    return origDataURL.apply(this, arguments);
-  }, 'toDataURL');
-  const origToBlob = HTMLCanvasElement.prototype.toBlob;
-  if (origToBlob) {
-    HTMLCanvasElement.prototype.toBlob = mark(function toBlob() {
-      addNoise(this);
-      return origToBlob.apply(this, arguments);
-    }, 'toBlob');
-  }
-
-  // --- audio noise ---
-  if (W.AnalyserNode) {
-    const origFreq = AnalyserNode.prototype.getFloatFrequencyData;
-    AnalyserNode.prototype.getFloatFrequencyData = mark(function getFloatFrequencyData(arr) {
-      origFreq.call(this, arr);
-      for (let i = 0; i < arr.length; i++) arr[i] += (rnd() - 0.5) * 1e-7;
-    }, 'getFloatFrequencyData');
-  }
-
-  // --- media devices ---
-  if (N.mediaDevices && N.mediaDevices.enumerateDevices) {
-    const origEnum = N.mediaDevices.enumerateDevices.bind(N.mediaDevices);
-    N.mediaDevices.enumerateDevices = mark(function enumerateDevices() {
-      return origEnum().catch(() => []).then((list) => list.length ? list : [
-        { deviceId: 'default', kind: 'audioinput', label: 'Default - Microphone', groupId: 'a1' },
-        { deviceId: 'default', kind: 'audiooutput', label: 'Default - Speakers', groupId: 'a2' },
-        { deviceId: 'default', kind: 'videoinput', label: 'HD Webcam', groupId: 'a3' }
-      ]);
-    }, 'enumerateDevices');
-  }
-})();
-"""
-
-
 def stealth_js(fp):
-    return STEALTH_TEMPLATE.replace("__CFG__", json.dumps(fp, ensure_ascii=False))
+    if not STEALTH_FILE.exists():
+        sys.exit(f"Нет файла {STEALTH_FILE.name} рядом со скриптом")
+    tpl = STEALTH_FILE.read_text(encoding="utf-8")
+    return tpl.replace("__CFG__", json.dumps(fp, ensure_ascii=False))
 
-
-# ------------------------------- браузер -------------------------------
 
 def open_context(p, fp, proxy, args, profile_dir):
     profile_dir = Path(profile_dir)
@@ -764,10 +485,7 @@ def first_visible(page, selectors, timeout=15000):
     return None
 
 
-# ------------------------------- донат -------------------------------
-
 def add_donation(page, amount):
-    """UI виджета, при неудаче — прямой POST на эндпоинт. Возвращает checkout_url."""
     log(f"Открываю {GIVE_URL}")
     page.goto(GIVE_URL, wait_until="domcontentloaded")
     page.wait_for_selector(".inline-donation-widget", timeout=30000)
@@ -847,8 +565,6 @@ def add_donation(page, amount):
     log("Донат добавлен в корзину через API")
     return res["data"]["checkout_url"]
 
-
-# ------------------------------- чекаут -------------------------------
 
 def fill_billing(page, fake):
     classic = page.locator("#billing_first_name").count() > 0
@@ -965,7 +681,6 @@ def _first_visible_in(scope, selectors):
 
 
 def select_card_gateway(page):
-    """Authorize.Net: выбираем именно карточный гейтвей, поля появляются после этого."""
     page.wait_for_timeout(800)
     human_move(page)
     radios = [
@@ -1043,4 +758,250 @@ def _fill_card_scope(scope, card):
     num = _first_visible_in(scope, NUMBER_SELS)
     if not num:
         return False
-    _type(num,
+    _type(num, card["number"])
+    _fill_expiry(scope, card)
+    cvv = _first_visible_in(scope, CVV_SELS)
+    if cvv:
+        _type(cvv, card["cvv"])
+    return True
+
+
+def fill_card(page, card):
+    try:
+        page.locator("#payment, .wc-block-checkout__payment-method, .wc-block-components-radio-control")
+        page.locator("#payment, .wc-block-checkout__payment-method").first.scroll_into_view_if_needed()
+    except Exception:
+        pass
+    page.wait_for_timeout(600)
+    human_scroll(page, times=1)
+
+    deadline = time.time() + 35
+    while time.time() < deadline:
+        if _fill_card_scope(page, card):
+            log("Карта введена (inline-поля Authorize.Net)")
+            return
+
+        for idx, el in enumerate(page.locator("iframe").all()):
+            attrs = _attrs(el)
+            if not any(h in attrs for h in CARD_IFRAME_HINTS):
+                continue
+            fl = page.frame_locator(_frame_sel(el, idx))
+            if _fill_card_scope(fl, card):
+                log("Карта введена (hosted iframe Authorize.Net)")
+                return
+
+        page.wait_for_timeout(500)
+
+    shots = Path("shots")
+    shots.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(shots / "card_not_found.png"), full_page=True)
+    (shots / "card_not_found.html").write_text(page.content(), encoding="utf-8")
+    raise RuntimeError("Поля карты Authorize.Net не найдены — см. shots/card_not_found.png")
+
+
+def _handle_accept_ui(page, card):
+    deadline = time.time() + 12
+    while time.time() < deadline:
+        cont = page.locator(
+            "#AcceptUI, iframe[name='AcceptUI'], iframe[id*='AcceptUI'], iframe[id*='accept']"
+        ).first
+        try:
+            visible = cont.count() and cont.is_visible()
+        except Exception:
+            visible = False
+        if visible:
+            page.wait_for_timeout(1200)
+            sel = None
+            try:
+                tag = cont.evaluate("e => e.tagName.toLowerCase()")
+            except Exception:
+                tag = ""
+            if tag == "iframe":
+                fid = cont.get_attribute("id")
+                sel = f'iframe[id="{fid}"]' if fid else "iframe[name='AcceptUI']"
+            else:
+                inner = cont.locator("iframe").first
+                if inner.count():
+                    iid = inner.get_attribute("id")
+                    sel = f'#{iid}' if iid else "#AcceptUI iframe"
+            if not sel:
+                return False
+            fl = page.frame_locator(sel)
+            if not _fill_card_scope(fl, card):
+                page.wait_for_timeout(600)
+                if not _fill_card_scope(fl, card):
+                    return False
+            log("Заполнил Accept UI")
+            sub = _first_visible_in(fl, ACCEPT_SUBMIT_SELS)
+            if sub:
+                log("Жму Submit внутри Accept UI")
+                sub.click()
+            return True
+        page.wait_for_timeout(400)
+    return False
+
+
+def place_order(page, card):
+    btn = first_visible(page, PLACE_SELS, timeout=30000)
+    if not btn:
+        raise RuntimeError("Кнопка оформления заказа не найдена")
+
+    human_move(page)
+    page.wait_for_timeout(random.randint(250, 700))
+    log("Жму Place order")
+    btn.click()
+
+    if _handle_accept_ui(page, card):
+        log("Сработал Accept UI-путь")
+
+    try:
+        page.wait_for_url(re.compile(r"order-received"), timeout=90000)
+        return True
+    except PWTimeout:
+        pass
+
+    page.wait_for_timeout(3000)
+    for sel in (".woocommerce-error li", ".woocommerce-error",
+                ".wc-block-components-notice-banner__content",
+                "#wc-authorize-net-cim-credit-card-errors",
+                ".authorize-net-error"):
+        loc = page.locator(sel).first
+        if loc.count():
+            try:
+                log(f"Ошибка на странице: {loc.inner_text()[:300]}")
+            except Exception:
+                pass
+
+    body = page.inner_text("body")[:4000].lower()
+    return any(k in body for k in ("thank you", "order received", "order number"))
+
+
+def profile_path(base, card, proxy):
+    host = "direct"
+    if proxy:
+        host = re.sub(r"[^A-Za-z0-9.-]", "", proxy["server"].split("://")[-1].split(":")[0]) or "proxy"
+    return Path(base) / f"{card['number'][-4:]}_{host}"
+
+
+def run_once(playwright, card, proxy, args, shots, fake, attempt, version):
+    log(f"--- попытка {attempt}: карта ****{card['number'][-4:]}, "
+        f"прокси {proxy['server'] if proxy else 'напрямую'} ---")
+
+    if args.no_profile:
+        profile_dir = Path(tempfile.mkdtemp(prefix="fp_"))
+    else:
+        profile_dir = profile_path(args.profile_dir, card, proxy)
+
+    fp = load_or_create_fp(profile_dir, args, version)
+    ctx, page = open_context(playwright, fp, proxy, args, profile_dir)
+
+    try:
+        checkout_url = add_donation(page, args.amount)
+        log(f"Перехожу на checkout: {checkout_url}")
+        page.goto(checkout_url, wait_until="domcontentloaded")
+
+        page.wait_for_selector(
+            "input#billing_first_name, input#email, "
+            "input[id*='credit-card-number'], iframe[id*='credit-card']",
+            timeout=45000,
+        )
+        page.wait_for_timeout(1500)
+        human_move(page)
+
+        fill_billing(page, fake)
+        page.wait_for_timeout(random.randint(700, 1500))
+
+        select_card_gateway(page)
+        fill_card(page, card)
+        page.screenshot(path=str(shots / f"a{attempt}_before.png"), full_page=True)
+
+        ok = place_order(page, card)
+        page.wait_for_timeout(2500)
+        page.screenshot(path=str(shots / f"a{attempt}_result.png"), full_page=True)
+
+        if ok:
+            log(f"УСПЕХ. Донат ${args.amount:.2f} оформлен: {page.url}")
+        else:
+            log(f"Не подтвердилось, смотри скриншот a{attempt}_result.png")
+        return ok
+
+    except PWTimeout as e:
+        try:
+            page.screenshot(path=str(shots / f"a{attempt}_timeout.png"), full_page=True)
+        except Exception:
+            pass
+        log(f"Таймаут: {e}")
+        return False
+    except Exception as e:
+        try:
+            page.screenshot(path=str(shots / f"a{attempt}_error.png"), full_page=True)
+            (shots / f"a{attempt}_error.html").write_text(page.content(), encoding="utf-8")
+        except Exception:
+            pass
+        log(f"Ошибка: {e}")
+        return False
+    finally:
+        if args.keep_open and args.headed:
+            page.wait_for_timeout(1500)
+            input("Enter — закрыть браузер...")
+        try:
+            ctx.close()
+        except Exception:
+            pass
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Донат $0.10 на maranatha.org своей картой")
+    ap.add_argument("--card", required=True, help="файл карт: number|MM|YYYY|CVV")
+    ap.add_argument("--line", type=int, help="индекс карты в файле (с 0)")
+    ap.add_argument("--amount", type=float, default=0.10)
+    ap.add_argument("--proxy", help="один прокси host:port:user:pass")
+    ap.add_argument("--proxy-file", help="файл со списком прокси")
+    ap.add_argument("--attempts", type=int, default=1, help="сколько раз пробовать")
+    ap.add_argument("--headed", action="store_true", help="показать окно (нужен X/xvfb)")
+    ap.add_argument("--keep-open", action="store_true", help="не закрывать окно")
+    ap.add_argument("--shots", default="shots", help="папка скриншотов")
+    ap.add_argument("--check", action="store_true", help="только проверить парсинг карт")
+    ap.add_argument("--geo", default="us", choices=sorted(GEOS), help="гео-профиль")
+    ap.add_argument("--locale", help="переопределить locale")
+    ap.add_argument("--tz", help="переопределить timezone")
+    ap.add_argument("--profile-dir", default="profiles", help="база папок профилей")
+    ap.add_argument("--no-profile", action="store_true", help="временный профиль без сохранения")
+    ap.add_argument("--no-stealth", action="store_true", help="отключить JS-патчи и CDP")
+    args = ap.parse_args()
+
+    cards = load_cards(args.card)
+
+    if args.check:
+        for i, c in enumerate(cards):
+            print(f"{i}: {c['number']}  {c['exp_mm']}/{c['exp_yy']}  cvv={c['cvv']}")
+        print(f"Всего валидных карт: {len(cards)}")
+        return 0
+
+    card = pick_card(cards, args.line)
+    proxies = load_proxies(args)
+    if proxies:
+        log(f"Загружено прокси: {len(proxies)}")
+
+    shots = Path(args.shots)
+    shots.mkdir(parents=True, exist_ok=True)
+    fake = Faker("en_US")
+    Faker.seed()
+
+    with sync_playwright() as p:
+        version = chromium_version(p)
+        log(f"Движок Chromium {version}")
+        for attempt in range(1, args.attempts + 1):
+            proxy = proxies[(attempt - 1) % len(proxies)] if proxies else None
+            if run_once(p, card, proxy, args, shots, fake, attempt, version):
+                return 0
+            if attempt < args.attempts:
+                log("Пауза 5 с перед следующей попыткой")
+                time.sleep(5)
+
+    log("Все попытки исчерпаны")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
